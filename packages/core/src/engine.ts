@@ -148,6 +148,7 @@ export function createPlayerEngine(
   let recreateTimer: number | undefined
   let reconnectAttempts = 0
   let reconnectTimer: number | undefined
+  let detachVideoEnded: (() => void) | undefined
 
   function markPlaying() {
     reconnectAttempts = 0
@@ -164,6 +165,8 @@ export function createPlayerEngine(
       clearTimeout(reconnectTimer)
       reconnectTimer = undefined
     }
+    detachVideoEnded?.()
+    detachVideoEnded = undefined
     if (!player) return
     try {
       player.pause()
@@ -199,6 +202,7 @@ export function createPlayerEngine(
   // that comes back hours later still recovers — capped by the 16s delay, and
   // the caller can bound it with `reconnect: { retries: 5 }`.
   function scheduleReconnect(): boolean {
+    if (reconnectTimer !== undefined) return true
     const { retries = Infinity, minDelay = 1000, maxDelay = 16000 } = opts.reconnect ?? {}
     if (reconnectAttempts >= retries) return false
     const delay = Math.min(maxDelay, minDelay * 2 ** reconnectAttempts)
@@ -259,6 +263,30 @@ export function createPlayerEngine(
     player = playerFactory.createPlayer(source, mergedConfig)
     player.attachMediaElement(video)
 
+    let completeHandled = false
+    const handleStreamComplete = (): void => {
+      if (myGen !== gen || completeHandled) return
+      completeHandled = true
+      handlers?.onEnded?.()
+      // A live stream closed by the server arrives here as a clean completion
+      // with no error (mpegts.js never errors on ws close) — without a retry the
+      // picture freezes on the last frame forever. VOD ends normally, so only
+      // live streams reconnect.
+      if (opts.autoReconnect && opts.isLive) scheduleReconnect()
+    }
+    // mpegts.js 1.8.2 的 dedicated-thread 引擎（enableWorkerForMSE=true）在 worker
+    // 收到 LOADING_COMPLETE 后发出的 player_event 不带 extraData，主线程转发时会被
+    // `'extraData' in packet` 分支丢弃；此时 MSE endOfStream 会让 <video> 触发 ended，
+    // 用 video ended 兜底触发同一套自愈（主线程模式两者都到，completeHandled 去重）。
+    const onVideoEnded = (): void => {
+      if (myGen !== gen) return
+      handleStreamComplete()
+    }
+    if (video) {
+      video.addEventListener('ended', onVideoEnded)
+      detachVideoEnded = () => video.removeEventListener('ended', onVideoEnded)
+    }
+
     player.on(PLAYER_EVENTS.ERROR, (errorType: string, errorDetail: string, errorInfo: unknown) => {
       if (myGen !== gen) return
       handlers?.onError?.(errorType, errorDetail, errorInfo)
@@ -285,15 +313,7 @@ export function createPlayerEngine(
       if (myGen !== gen) return
       handlers?.onRecovered?.()
     })
-    player.on(PLAYER_EVENTS.LOADING_COMPLETE, () => {
-      if (myGen !== gen) return
-      handlers?.onEnded?.()
-      // A live stream closed by the server arrives here as a clean completion
-      // with no error (mpegts.js never errors on ws close) — without a retry the
-      // picture freezes on the last frame forever. VOD ends normally, so only
-      // live streams reconnect.
-      if (opts.autoReconnect && opts.isLive) scheduleReconnect()
-    })
+    player.on(PLAYER_EVENTS.LOADING_COMPLETE, handleStreamComplete)
 
     player.load()
 

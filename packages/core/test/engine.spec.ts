@@ -349,6 +349,39 @@ describe('PlayerEngine', () => {
     engine.destroy();
   });
 
+  it('live <video> ended fallback reconnects when player LOADING_COMPLETE is dropped (worker MSE engine)', async () => {
+    vi.useFakeTimers();
+    const { engine, video, calls } = makeEngine();
+    video.dispatchEvent(new Event('ended'));
+    expect(calls.ended).toBe(1);
+    expect(calls.status).toContain('reconnecting');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recorder.players).toHaveLength(2);
+    engine.destroy();
+  });
+
+  it('video ended + LOADING_COMPLETE dedupe: onEnded once, single reconnect', async () => {
+    vi.useFakeTimers();
+    const { engine, video, calls } = makeEngine();
+    video.dispatchEvent(new Event('ended'));
+    recorder.players[0].fire('loading_complete');
+    expect(calls.ended).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recorder.players).toHaveLength(2);
+    engine.destroy();
+  });
+
+  it('VOD <video> ended → onEnded only, never reconnects', async () => {
+    vi.useFakeTimers();
+    const { engine, video, calls } = makeEngine({ isLive: false });
+    video.dispatchEvent(new Event('ended'));
+    expect(calls.ended).toBe(1);
+    expect(calls.status).not.toContain('reconnecting');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(recorder.players).toHaveLength(1);
+    engine.destroy();
+  });
+
   it('autoplay muted-fallback: blocked play retries muted, then plays', async () => {
     vi.useFakeTimers();
     const { engine, calls, video } = makeEngine({ muted: false });
