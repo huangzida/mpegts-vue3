@@ -38,9 +38,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          registry-url: 'https://registry.npmjs.org'
+          node-version: 22
           cache: 'pnpm'
+
+      - name: Update npm for trusted publishing (>= 11.5.1)
+        run: npm install -g npm@latest && npm --version
 
       - run: pnpm install --frozen-lockfile
 
@@ -64,26 +66,18 @@ jobs:
         if: (github.event.inputs.package == 'all' || github.event.inputs.package == 'mpegts-vue3' || github.event_name == 'push') && github.event.inputs.dry_run != 'true'
         run: npm publish --access public --provenance
         working-directory: packages/player
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish mpegts-react
         if: (github.event.inputs.package == 'all' || github.event.inputs.package == 'mpegts-react' || github.event_name == 'push') && github.event.inputs.dry_run != 'true'
         run: npm publish --access public --provenance
         working-directory: packages/react-player
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Dry run publish mpegts-vue3
         if: github.event.inputs.dry_run == 'true' && (github.event.inputs.package == 'all' || github.event.inputs.package == 'mpegts-vue3')
         run: npm publish --access public --provenance --dry-run
         working-directory: packages/player
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Dry run publish mpegts-react
         if: github.event.inputs.dry_run == 'true' && (github.event.inputs.package == 'all' || github.event.inputs.package == 'mpegts-react')
         run: npm publish --access public --provenance --dry-run
         working-directory: packages/react-player
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
