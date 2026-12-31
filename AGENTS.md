@@ -48,10 +48,10 @@ Requires **Node >=18** and **pnpm@9.15.4** (`packageManager` is pinned).
 `pnpm release` runs release-it (conventional-changelog, **angular** preset). It: typechecks+tests → prompts for version → bumps root → mirrors version into `packages/*` → regenerates `CHANGELOG.md` → commits, tags `v${version}`, pushes.
 
 - **Conventional commits are required** (`feat:`, `fix:`, etc.) — the changelog is generated from them.
-- `npm.publish` and `github.release` are both `false` in `.release-it.json`, and `.github/workflows/` is empty — **npm publishing is not automated in this repo.** Tagging/pushing is the end of `pnpm release`; publish separately if needed.
+- `npm.publish` and `github.release` are both `false` in `.release-it.json`; npm publishing is automated by `.github/workflows/publish.yml` on tag push: both packages publish via **npm Trusted Publishing (OIDC)** (`id-token: write`, node 22 + `npm install -g npm@latest`, no `NODE_AUTH_TOKEN`). Per-package trust config is on npmjs (`npm trust list <pkg>`); 2FA/trust setup and EOTP troubleshooting 见 skill `npm-release`。`CI=1 pnpm release` 为非交互发版（版本由 conventional commits 决定）。
 
 ## Constraints worth knowing
 
 - `enableWorker: true`, `enableWorkerForMSE: true`, `enableStashBuffer: false`, `liveSyncMaxLatency: 0.7` / `liveSyncTargetLatency: 0.3`, `reuseRedirectedURL: true` are the load-bearing low-latency defaults. `config` is **shallow-merged** over them (`{ ...DEFAULT_CONFIG, ...config }`) — passing `undefined` does not unset a default; omit the key.
 - `hasAudio` / `hasVideo` default to `true` (not from mpegts.js) to avoid FLV header-flag false negatives dropping packets.
-- The live auto-reconnect logic is owned by these wrappers (mpegts.js only auto-reconnects VOD). HTTP 4xx/5xx are treated as permanent and not retried; retries are unlimited by default (1s→16s backoff) and a cleanly closed live stream (`LOADING_COMPLETE`) is retried too — VOD end is not.
+- The live auto-reconnect logic is owned by these wrappers (mpegts.js only auto-reconnects VOD). HTTP 4xx/5xx are treated as permanent and not retried; retries are unlimited by default (1s→16s backoff) and a cleanly closed live stream (`LOADING_COMPLETE`) is retried too — VOD end is not. Live 自愈同时监听 `<video>` 的 `ended` 兜底：mpegts.js 专用线程引擎（`enableWorkerForMSE`）会丢弃 worker 发来的无 `extraData` 的 `player_event`（含 `loading_complete`），不能只依赖 `LOADING_COMPLETE`。
