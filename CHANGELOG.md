@@ -1,5 +1,21 @@
 # Changelog
 
+# [0.5.0](https://github.com/huangzida/mpegts-vue3/compare/v0.4.1...v0.5.0) (2026-12-31)
+
+
+### Bug Fixes
+
+* **core:** reconnect live stream on video ended when worker drops loading_complete ([dd72a2e](https://github.com/huangzida/mpegts-vue3/commit/dd72a2e8da83592b965753fa54d6eb7226b0eb43))
+* **core:** 修复 review 发现的两处缺陷 ([6086a2c](https://github.com/huangzida/mpegts-vue3/commit/6086a2c2c4c85fe33d4237deb23c6ba4f11aed51))
+* **react-player:** 重建防抖对齐 Vue 300ms ([ffc3890](https://github.com/huangzida/mpegts-vue3/commit/ffc38908a3bf096c4984443284d2af69964bbc98))
+
+
+### Features
+
+* **core:** 新增框架无关 PlayerEngine (mpegts-core) ([596e3c0](https://github.com/huangzida/mpegts-vue3/commit/596e3c03570aedb438340dbc424fc8d84c41b1df))
+* **core:** 默认配置按实测最优化（MSE-in-worker、0.7/0.3 延迟、无限重试、干净关闭重连） ([502629e](https://github.com/huangzida/mpegts-vue3/commit/502629e5399b216d4709679209f3797b222c1b0f))
+* **player:** video 元素暴露 data-stream-url/type 便于调试 ([06fcab3](https://github.com/huangzida/mpegts-vue3/commit/06fcab31659e6bcf7153296ec964639b03483f44))
+
 ## [0.4.1](https://github.com/huangzida/mpegts-vue3/compare/v0.4.0...v0.4.1) (2026-06-28)
 
 
