@@ -8,8 +8,19 @@ import type { MediaDataSource, MpegtsConfig, MpegtsPlayerLike, PlayerFactory } f
  * exactly one home, and tests can swap the whole thing via
  * createPlayerEngine's second parameter.
  */
+// Mirrors mpegts.js PlayerEngineDedicatedThread.isSupported() (not exported).
+function mseWorkerSupported(): boolean {
+  if (typeof Worker === 'undefined') return false
+  const scope = globalThis as {
+    MediaSource?: { canConstructInDedicatedWorker?: boolean }
+    ManagedMediaSource?: { canConstructInDedicatedWorker?: boolean }
+  }
+  return scope.MediaSource?.canConstructInDedicatedWorker === true || scope.ManagedMediaSource?.canConstructInDedicatedWorker === true
+}
+
 export const mpegtsFactory: PlayerFactory = {
   isSupported: () => Mpegts.isSupported(),
+  mseWorkerSupported,
   createPlayer: (source: MediaDataSource, config: MpegtsConfig) =>
     Mpegts.createPlayer(source, config) as unknown as MpegtsPlayerLike,
 }

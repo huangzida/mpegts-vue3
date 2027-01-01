@@ -17,6 +17,8 @@ import { mpegtsFactory } from './factory'
 // ({ ...DEFAULT_CONFIG, ...config }) — passing `undefined` does not unset a
 // default; omit the key.
 const DEFAULT_CONFIG: MpegtsConfig = {
+  // Transmux worker. Switched off per player in createPlayer() when the
+  // dedicated MSE worker engine is available (one worker per player).
   enableWorker: true,
   // Chromium 108+: moves the whole MSE pipeline (MediaSource + SourceBuffer
   // appends) into the same worker as the transmuxer. Auto-detected and falls
@@ -24,16 +26,21 @@ const DEFAULT_CONFIG: MpegtsConfig = {
   enableWorkerForMSE: true,
   reuseRedirectedURL: true,
   enableStashBuffer: false,
+  // Latency control, tuned on a 24×720p wall (headless + host Chrome). With the
+  // old 1.5/0.3 chaser + 0.7/0.3 liveSync every tile drifted past the thresholds
+  // within a minute under load, so seeks fired continuously: 25-60 stalls/min
+  // (rVFC gaps > 1s), ~6% dropped frames. Rate-based catch-up (liveSync) now
+  // starts at 2s and converges to 1s; the seek-based chaser only rescues tiles
+  // that are > 5s late: 0 stalls, ~2.8% drops, latency ≤ 5s. Sub-second
+  // single-view users pass { liveSyncMaxLatency: 0.7, liveSyncTargetLatency: 0.3,
+  // liveBufferLatencyMaxLatency: 1.5, liveBufferLatencyMinRemain: 0.3 }.
   liveBufferLatencyChasing: true,
   liveBufferLatencyChasingOnPaused: true,
-  liveBufferLatencyMaxLatency: 1.5,
-  liveBufferLatencyMinRemain: 0.3,
+  liveBufferLatencyMaxLatency: 5,
+  liveBufferLatencyMinRemain: 2,
   liveSync: true,
-  // mpegts.js/mpegts-react shipped 1.2/0.5, which leaves a dead band: between
-  // 0.5s and 1.2s neither the chaser nor liveSync acts, so the buffer parks at
-  // ~1s forever. 0.7/0.3 converges to 0.3-0.5s (measured p50 0.71s → 0.30s).
-  liveSyncMaxLatency: 0.7,
-  liveSyncTargetLatency: 0.3,
+  liveSyncMaxLatency: 2,
+  liveSyncTargetLatency: 1,
   autoCleanupSourceBuffer: true,
   autoCleanupMaxBackwardDuration: 30,
   autoCleanupMinBackwardDuration: 10,
@@ -381,6 +388,14 @@ export function createPlayerEngine(
     handlers?.onStatus?.('connecting')
 
     const mergedConfig: MpegtsConfig = { ...DEFAULT_CONFIG, ...opts.config }
+    // One worker per player: with the MSE pipeline already in the dedicated
+    // worker, the nested transmux worker only adds a thread and heap per player
+    // (24×720p measured: 48→24 workers, −11% RSS, −57% worker heap, same
+    // main-thread cost). Only when that engine is actually available; elsewhere
+    // the transmux worker stays on so demuxing never lands on the main thread.
+    if (mergedConfig.enableWorkerForMSE && opts.config?.enableWorker === undefined && playerFactory.mseWorkerSupported?.()) {
+      mergedConfig.enableWorker = false
+    }
     const source = buildSource()
 
     player = playerFactory.createPlayer(source, mergedConfig)

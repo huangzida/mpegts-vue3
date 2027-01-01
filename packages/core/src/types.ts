@@ -44,6 +44,8 @@ export interface MpegtsPlayerLike {
  */
 export interface PlayerFactory {
   isSupported(): boolean
+  /** Whether mpegts.js will run the whole MSE pipeline in a dedicated worker (Chromium 108+). */
+  mseWorkerSupported?(): boolean
   createPlayer(source: MediaDataSource, config: MpegtsConfig): MpegtsPlayerLike
 }
 

@@ -120,9 +120,35 @@ describe('PlayerEngine', () => {
     expect(cfg.liveSync).toBe(true); // default still present
     // Defaults the library ships on purpose (regression guard):
     expect(cfg.enableWorkerForMSE).toBe(true); // MSE pipeline off the main thread
-    expect(cfg.liveSyncMaxLatency).toBe(0.7); // 1.2 left a never-converging dead band
-    expect(cfg.liveSyncTargetLatency).toBe(0.3);
+    expect(cfg.liveSyncMaxLatency).toBe(2); // 24-view wall: 0.7 fired catch-up constantly
+    expect(cfg.liveSyncTargetLatency).toBe(1);
+    expect(cfg.liveBufferLatencyMaxLatency).toBe(5); // seek-chaser only rescues tiles > 5s late
+    expect(cfg.liveBufferLatencyMinRemain).toBe(2);
     engine.destroy();
+  });
+
+  it('one worker per player when the dedicated MSE worker engine is available', () => {
+    const available = { ...createMockFactory(), mseWorkerSupported: () => true };
+    const e1 = createPlayerEngine({ video: makeVideo(), url: 'ws://x/live.flv' }, available);
+    expect(recorder.players[0].config.enableWorker).toBe(false); // nested transmux worker off
+    expect(recorder.players[0].config.enableWorkerForMSE).toBe(true);
+    e1.destroy();
+
+    // Explicit config always wins.
+    const e2 = createPlayerEngine({ video: makeVideo(), url: 'ws://x/live.flv', config: { enableWorker: true } }, available);
+    expect(recorder.players[1].config.enableWorker).toBe(true);
+    e2.destroy();
+
+    // Without the engine the transmux worker stays on (demux never on the main thread).
+    const unavailable = { ...createMockFactory(), mseWorkerSupported: () => false };
+    const e3 = createPlayerEngine({ video: makeVideo(), url: 'ws://x/live.flv' }, unavailable);
+    expect(recorder.players[2].config.enableWorker).toBe(true);
+    e3.destroy();
+
+    // Unknown probe (mock factory) keeps the shipped default.
+    const e4 = createPlayerEngine({ video: makeVideo(), url: 'ws://x/live.flv' }, createMockFactory());
+    expect(recorder.players[3].config.enableWorker).toBe(true);
+    e4.destroy();
   });
 
   it('autoplay=false → no play call', () => {
