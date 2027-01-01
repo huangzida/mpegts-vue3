@@ -1,5 +1,17 @@
 # Changelog
 
+# [0.6.0](https://github.com/huangzida/mpegts-vue3/compare/v0.5.0...v0.6.0) (2027-01-01)
+
+
+### Features
+
+* **core:** opt-in autoPauseOnHidden and leak-safe player teardown ([7e159d4](https://github.com/huangzida/mpegts-vue3/commit/7e159d4828e85aff3bd9a1e8f3f672fc6295514e))
+
+
+### Performance Improvements
+
+* **core:** one worker per player and wall-tuned latency defaults ([bd94860](https://github.com/huangzida/mpegts-vue3/commit/bd94860e3262a945ba0019c45bc74907900762db))
+
 # [0.5.0](https://github.com/huangzida/mpegts-vue3/compare/v0.4.1...v0.5.0) (2026-12-31)
 
 

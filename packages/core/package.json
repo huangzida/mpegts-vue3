@@ -1,6 +1,6 @@
 {
   "name": "mpegts-core",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Framework-agnostic mpegts.js player engine shared by mpegts-vue3 and mpegts-react. Bundled into each player's dist; never published.",
