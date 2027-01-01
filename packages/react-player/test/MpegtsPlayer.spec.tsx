@@ -115,4 +115,33 @@ describe('MpegtsPlayer (React adapter)', () => {
     expect(mediaInfos[0]).toMatchObject({ width: 1920 });
     expect(ended).toBe(1);
   });
+
+  it('autoPauseOnHidden prop reaches the engine', () => {
+    const { unmount } = renderIt({ autoPauseOnHidden: { delayMs: 10 } });
+    const p = recorder.players[0];
+    p.calls.length = 0;
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(10);
+      });
+      expect(p.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-render with a new handler prop dispatches the latest callback', async () => {
+    const { rerender } = renderIt();
+    const latest: string[] = [];
+    rerender(<MpegtsPlayer url="ws://x/live.flv" onStatus={(s) => latest.push(s)} />);
+    await act(async () => {
+      recorder.players[0].playDeferred!.resolve();
+    });
+    expect(latest).toContain('playing');
+  });
 });

@@ -143,6 +143,7 @@ Both Vue 3 and React components share the same props interface:
 | `config` | `Partial<MpegtsConfig>` | `{}` | mpegts.js player config. See [mpegts.js API](https://github.com/xqq/mpegts.js/blob/master/docs/api.md) |
 | `autoReconnect` | `boolean` | `true` | Auto-reconnect on transient live errors and on a server-closed live stream (mpegts.js only auto-reconnects VOD). Exponential backoff, unlimited attempts by default. |
 | `reconnect` | `{ retries?, minDelay?, maxDelay? }` | `{ retries: Infinity, minDelay: 1000, maxDelay: 16000 }` | Reconnect backoff tuning (ms). delay = `min(maxDelay, minDelay * 2^attempt)`. Pass `retries` to cap the attempts (e.g. `{ retries: 5 }`). |
+| `autoPauseOnHidden` | `boolean \| { delayMs? }` | `false` | Opt-in: tear the player down (WS, workers, decode) after the tab is hidden or the `<video>` is offscreen for `delayMs` (default 2000), recreate it when visible again. Emits `stopped` while suspended (`getPlayer()` returns `null`), never `nosignal`/`error`. A player you had paused comes back paused. Live-oriented: VOD restarts from 0. |
 
 ### Config merge
 

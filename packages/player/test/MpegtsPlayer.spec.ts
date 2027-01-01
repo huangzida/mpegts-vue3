@@ -101,4 +101,41 @@ describe('MpegtsPlayer (Vue adapter)', () => {
     expect(w.emitted('ended')).toBeTruthy();
     w.unmount();
   });
+
+  it('injects the spin keyframe once per module load (no per-mount leak)', async () => {
+    const keyframeCount = () =>
+      Array.from(document.head.querySelectorAll('style')).filter((el) =>
+        el.textContent?.includes('mpegts-spin'),
+      ).length;
+
+    const w1 = mountIt();
+    const w2 = mountIt();
+    await nextTick();
+    expect(keyframeCount()).toBe(1);
+
+    w1.unmount();
+    w2.unmount();
+    const w3 = mountIt();
+    await nextTick();
+    expect(keyframeCount()).toBe(1);
+    w3.unmount();
+  });
+
+  it('autoPauseOnHidden prop reaches the engine', async () => {
+    const w = mountIt({ autoPauseOnHidden: { delayMs: 10 } });
+    await nextTick();
+    const p = recorder.players[0];
+    p.calls.length = 0;
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(p.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+      w.unmount();
+      vi.useRealTimers();
+    }
+  });
 });

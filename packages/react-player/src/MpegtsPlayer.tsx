@@ -1,13 +1,13 @@
 // Client-only: mpegts.js touches `window` at module load. SSR consumers must
 // wrap this component (Nuxt <ClientOnly> / next/dynamic { ssr: false }).
-import { forwardRef, type CSSProperties, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, type CSSProperties, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type Mpegts from 'mpegts.js'
 
 // PlayerEngine — the framework-agnostic module that owns the whole mpegts.js
 // lifecycle (config merge, MSE gate, gen guard, 重建 debounce, Live 重连,
 // event mapping, autoplay fallback, destroy sequence). This component is just
 // the React adapter: props → engine.update(), engine handlers → callbacks.
-import { createPlayerEngine, type PlayerEngine } from '../../core/src/index'
+import { createPlayerEngine, type PlayerEngine, type PlayerEngineOptions, type PlayerEventHandlers } from '../../core/src/index'
 
 import type { MediaInfo, MpegtsConfig, PlayerStatus, ReconnectConfig, StatisticsInfo } from './types'
 
@@ -71,6 +71,7 @@ export interface MpegtsPlayerProps {
   onEnded?: () => void
   autoReconnect?: boolean
   reconnect?: ReconnectConfig
+  autoPauseOnHidden?: PlayerEngineOptions['autoPauseOnHidden']
 }
 
 export interface MpegtsPlayerRef {
@@ -89,56 +90,73 @@ export interface MpegtsPlayerRef {
 
 export const MpegtsPlayer = forwardRef<MpegtsPlayerRef, MpegtsPlayerProps>(
   function MpegtsPlayer(props, ref) {
-    const { url, type = 'mse', objectFit = 'fill', showLoading = true } = props
+    const {
+      url, type = 'mse', objectFit = 'fill', showLoading = true,
+      autoplay = true, isLive = true, muted = true,
+      cors, withCredentials, hasAudio = true, hasVideo = true,
+      duration, filesize, config, autoReconnect = true, reconnect, autoPauseOnHidden,
+    } = props
 
     const videoRef = useRef<HTMLVideoElement>(null)
     const engineRef = useRef<PlayerEngine | null>(null)
     const [status, setStatus] = useState<PlayerStatus>('nosignal')
 
-    // Full snapshot on every call — the engine diffs create-affecting keys
-    // itself. Handlers are rebuilt each render and re-read at dispatch, so
-    // callbacks are always fresh without ref juggling.
-    function collect() {
-      const {
-        url, autoplay = true, isLive = true, muted = true, type = 'mse',
-        cors, withCredentials, hasAudio = true, hasVideo = true,
-        duration, filesize, config, autoReconnect = true, reconnect,
-        onStatus, onError, onStatistics, onMediaInfo, onRecovered, onEnded,
-      } = props
-      return {
-        video: videoRef.current as HTMLVideoElement,
+    // Handlers read the latest props through a ref, so the stable handler
+    // object always dispatches fresh callbacks without forcing a re-collect.
+    const latestProps = useRef(props)
+    useLayoutEffect(() => {
+      latestProps.current = props
+    })
+    const handlers = useMemo<PlayerEventHandlers>(
+      () => ({
+        onStatus: (s: PlayerStatus) => {
+          setStatus(s)
+          latestProps.current.onStatus?.(s)
+        },
+        onError: (errorType, errorDetail, errorInfo) => latestProps.current.onError?.(errorType, errorDetail, errorInfo),
+        onStatistics: (info) => latestProps.current.onStatistics?.(info),
+        onMediaInfo: (info) => latestProps.current.onMediaInfo?.(info),
+        onRecovered: () => latestProps.current.onRecovered?.(),
+        onEnded: () => latestProps.current.onEnded?.(),
+      }),
+      [],
+    )
+
+    // Full option snapshot memoized over the option props: a parent re-render
+    // with unchanged options skips the snapshot + engine.update() entirely.
+    const options = useMemo(
+      () => ({
         url, autoplay, isLive, muted, type, cors, withCredentials,
         hasAudio, hasVideo, duration, filesize, config, autoReconnect, reconnect,
-        handlers: {
-          onStatus: (s: PlayerStatus) => {
-            setStatus(s)
-            onStatus?.(s)
-          },
-          onError: (errorType: string, errorDetail: string, errorInfo: unknown) => onError?.(errorType, errorDetail, errorInfo),
-          onStatistics: (info: StatisticsInfo) => onStatistics?.(info),
-          onMediaInfo: (info: MediaInfo) => onMediaInfo?.(info),
-          onRecovered: () => onRecovered?.(),
-          onEnded: () => onEnded?.(),
-        },
-      }
-    }
+        autoPauseOnHidden,
+      }),
+      [url, autoplay, isLive, muted, type, cors, withCredentials, hasAudio, hasVideo, duration, filesize, config, autoReconnect, reconnect, autoPauseOnHidden],
+    )
 
     useEffect(() => {
       ensureKeyframe()
       // Constructing with a url creates immediately (mount parity).
-      engineRef.current = createPlayerEngine(collect())
+      engineRef.current = createPlayerEngine({
+        video: videoRef.current as HTMLVideoElement,
+        ...options,
+        handlers,
+      })
       return () => {
         // Silent: old React never called onStatus during unmount.
         engineRef.current?.destroy(true)
         engineRef.current = null
       }
-      // Mount/unmount only: every render below flows through engine.update().
+      // Mount/unmount only: option changes below flow through engine.update().
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 
     useEffect(() => {
-      engineRef.current?.update(collect())
-    })
+      engineRef.current?.update({
+        video: videoRef.current as HTMLVideoElement,
+        ...options,
+        handlers,
+      })
+    }, [options, handlers])
 
     useImperativeHandle(
       ref,

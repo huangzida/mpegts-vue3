@@ -47,10 +47,55 @@ async function flush() {
   await vi.advanceTimersByTimeAsync(0);
 }
 
+class FakeIntersectionObserver {
+  static instances: FakeIntersectionObserver[] = [];
+  callback: IntersectionObserverCallback;
+  options: IntersectionObserverInit | undefined;
+  target: Element | null = null;
+  disconnected = false;
+
+  constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+    this.callback = cb;
+    this.options = options;
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  observe(el: Element) {
+    this.target = el;
+  }
+
+  unobserve() {}
+
+  disconnect() {
+    this.disconnected = true;
+  }
+
+  emit(isIntersecting: boolean) {
+    this.callback(
+      [{ isIntersecting, target: this.target } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+}
+
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+function resetVisibility() {
+  delete (document as unknown as Record<string, unknown>).visibilityState;
+  delete (document as unknown as Record<string, unknown>).hidden;
+}
+
 describe('PlayerEngine', () => {
   beforeEach(() => resetRecorder());
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    resetVisibility();
+    FakeIntersectionObserver.instances.length = 0;
   });
 
   it('create (constructor): lifecycle order + load-bearing source fields (hasVideo guard)', () => {
@@ -419,6 +464,134 @@ describe('PlayerEngine', () => {
     expect(engine.getPlayer()).toBe(recorder.players[1]);
     expect(engine.getStatistics()).toBe(recorder.players[1].statisticsInfo);
     engine.destroy();
+  });
+
+  it('destroy continues teardown when pause throws (no worker/WS leak)', () => {
+    const { engine, calls } = makeEngine({ autoplay: false });
+    const p = recorder.players[0];
+    p.calls.length = 0;
+    p.pause = () => {
+      p.calls.push('pause');
+      throw new Error('pause failed');
+    };
+    engine.destroy();
+    expect(p.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    expect(calls.status.at(-1)).toBe('nosignal');
+    engine.destroy();
+    expect(calls.status.filter((s) => s === 'nosignal')).toHaveLength(1);
+  });
+
+  it('autoPauseOnHidden default off: hidden does nothing', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    const { engine, calls } = makeEngine();
+    expect(FakeIntersectionObserver.instances).toHaveLength(0);
+    const p = recorder.players[0];
+    p.calls.length = 0;
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(p.calls).toEqual([]);
+    expect(calls.status).not.toContain('stopped');
+    engine.destroy();
+  });
+
+  it('autoPauseOnHidden: hidden after delay tears down silently; visible recreates same url', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', undefined); // IO unavailable → skip observer
+    const { engine, calls } = makeEngine({ autoPauseOnHidden: { delayMs: 1000 } });
+    const p1 = recorder.players[0];
+    p1.calls.length = 0;
+
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(p1.calls).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p1.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    expect(calls.status).not.toContain('nosignal');
+    expect(calls.status).not.toContain('error');
+    expect(calls.status.at(-1)).toBe('stopped');
+    expect(recorder.players).toHaveLength(1);
+
+    setDocumentHidden(false);
+    expect(recorder.players).toHaveLength(2);
+    expect(recorder.players[1].source.url).toBe('ws://x/live.flv');
+    engine.destroy();
+  });
+
+  it('autoPauseOnHidden true: 2000ms default + IntersectionObserver offscreen suspends/resumes', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    const { engine } = makeEngine({ autoPauseOnHidden: true });
+    expect(FakeIntersectionObserver.instances).toHaveLength(1);
+    const io = FakeIntersectionObserver.instances[0];
+    expect(io.options?.threshold).toBe(0);
+    const p1 = recorder.players[0];
+    p1.calls.length = 0;
+
+    io.emit(false);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(p1.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(p1.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    expect(recorder.players).toHaveLength(1);
+
+    io.emit(true);
+    expect(recorder.players).toHaveLength(2);
+    engine.destroy();
+  });
+
+  it('autoPauseOnHidden: quick hidden→visible→hidden toggles do not double-create', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    const { engine } = makeEngine({ autoPauseOnHidden: { delayMs: 1000 } });
+    const p1 = recorder.players[0];
+    p1.calls.length = 0;
+
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(500);
+    setDocumentHidden(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(p1.calls).toEqual([]);
+    expect(recorder.players).toHaveLength(1);
+
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(p1.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    expect(recorder.players).toHaveLength(1);
+
+    setDocumentHidden(false);
+    setDocumentHidden(false); // repeated visible events
+    expect(recorder.players).toHaveLength(2);
+
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(500);
+    setDocumentHidden(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(recorder.players).toHaveLength(2);
+    engine.destroy();
+  });
+
+  it('autoPauseOnHidden: destroy clears pending timer and observers', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    const { engine, calls } = makeEngine({ autoPauseOnHidden: { delayMs: 1000 }, autoplay: false });
+    const p = recorder.players[0];
+    p.calls.length = 0;
+    const io = FakeIntersectionObserver.instances[0];
+
+    setDocumentHidden(true);
+    await vi.advanceTimersByTimeAsync(500);
+    engine.destroy(true);
+    expect(p.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    expect(io.disconnected).toBe(true);
+    expect(calls.status).toEqual(['connecting']);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(p.calls).toEqual(['pause', 'unload', 'detachMediaElement', 'destroy']);
+    setDocumentHidden(false);
+    expect(recorder.players).toHaveLength(1);
   });
 
   it('update replaces handlers wholesale — fresh closures receive later events', () => {

@@ -78,6 +78,7 @@ interface Snapshot {
   autoReconnect: boolean
   reconnect: ReconnectConfig | undefined
   rebuild: { debounceMs?: number } | false | undefined
+  autoPauseOnHidden: boolean | { delayMs?: number } | undefined
 }
 
 function resolve(o: PlayerEngineOptions): Snapshot {
@@ -97,6 +98,7 @@ function resolve(o: PlayerEngineOptions): Snapshot {
     autoReconnect: o.autoReconnect ?? true,
     reconnect: o.reconnect,
     rebuild: o.rebuild,
+    autoPauseOnHidden: o.autoPauseOnHidden,
   }
 }
 
@@ -149,6 +151,14 @@ export function createPlayerEngine(
   let reconnectAttempts = 0
   let reconnectTimer: number | undefined
   let detachVideoEnded: (() => void) | undefined
+  let destroyed = false
+  let autoPaused = false
+  let autoPauseTimer: number | undefined
+  let autoPauseObserver: IntersectionObserver | undefined
+  let autoPauseListening = false
+  let intersecting = true
+  let autoPauseDelayMs: number | null = null
+  let resumeAutoplay = true
 
   function markPlaying() {
     reconnectAttempts = 0
@@ -168,16 +178,128 @@ export function createPlayerEngine(
     detachVideoEnded?.()
     detachVideoEnded = undefined
     if (!player) return
-    try {
-      player.pause()
-      player.unload()
-      player.detachMediaElement()
-      player.destroy()
-    } catch {
-      // ignore cleanup errors
-    }
+    const p = player
     player = null
+    const steps: Array<() => void> = [
+      () => p.pause(),
+      () => p.unload(),
+      () => p.detachMediaElement(),
+      () => p.destroy(),
+    ]
+    for (const step of steps) {
+      try {
+        step()
+      } catch {
+        // ignore cleanup errors: one failing step must not leak the rest
+      }
+    }
     if (!silent) handlers?.onStatus?.('nosignal')
+  }
+
+  function autoPauseDelay(): number | null {
+    const v = opts.autoPauseOnHidden
+    if (!v) return null
+    return typeof v === 'object' ? (v.delayMs ?? 2000) : 2000
+  }
+
+  function isHidden(): boolean {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return true
+    return !intersecting
+  }
+
+  function clearAutoPauseTimer() {
+    if (autoPauseTimer !== undefined) {
+      clearTimeout(autoPauseTimer)
+      autoPauseTimer = undefined
+    }
+  }
+
+  function suspendForHidden() {
+    autoPauseTimer = undefined
+    if (destroyed || autoPaused || !player || !isHidden()) return
+    autoPaused = true
+    // Resume honours user intent: a player the user had paused comes back paused.
+    resumeAutoplay = opts.autoplay && !(video && video.paused)
+    destroyPlayer(true)
+    handlers?.onStatus?.('stopped')
+  }
+
+  function scheduleAutoSuspend(delayMs: number) {
+    if (autoPauseTimer !== undefined || autoPaused || !player) return
+    autoPauseTimer = window.setTimeout(suspendForHidden, delayMs)
+  }
+
+  function resumeAutoPaused() {
+    if (!autoPaused) return
+    autoPaused = false
+    // Fresh-mount semantics: full reconnect budget, first retry at minDelay.
+    reconnectAttempts = 0
+    if (opts.url && video) createPlayer(resumeAutoplay)
+  }
+
+  function syncAutoPause() {
+    if (destroyed || autoPauseDelayMs === null) return
+    if (isHidden()) {
+      scheduleAutoSuspend(autoPauseDelayMs)
+    } else {
+      clearAutoPauseTimer()
+      resumeAutoPaused()
+    }
+  }
+
+  function onVisibilityChange() {
+    syncAutoPause()
+  }
+
+  function detachAutoPause() {
+    if (typeof document !== 'undefined' && autoPauseListening) {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      autoPauseListening = false
+    }
+    autoPauseObserver?.disconnect()
+    autoPauseObserver = undefined
+  }
+
+  function configureAutoPause() {
+    const delay = autoPauseDelay()
+    if (delay === null) {
+      autoPauseDelayMs = null
+      detachAutoPause()
+      clearAutoPauseTimer()
+      resumeAutoPaused()
+      return
+    }
+    if (autoPauseDelayMs === null) {
+      autoPauseDelayMs = delay
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange)
+        autoPauseListening = true
+      }
+      if (typeof IntersectionObserver !== 'undefined' && video) {
+        intersecting = true
+        autoPauseObserver = new IntersectionObserver(
+          (entries) => {
+            const entry = entries[entries.length - 1]
+            if (!entry) return
+            intersecting = entry.isIntersecting
+            syncAutoPause()
+          },
+          { threshold: 0 },
+        )
+        autoPauseObserver.observe(video)
+      } else {
+        intersecting = true
+      }
+      syncAutoPause()
+      return
+    }
+    if (autoPauseDelayMs !== delay) {
+      autoPauseDelayMs = delay
+      if (autoPauseTimer !== undefined) {
+        clearAutoPauseTimer()
+        syncAutoPause()
+      }
+    }
   }
 
   function buildSource(): MediaDataSource {
@@ -239,12 +361,13 @@ export function createPlayerEngine(
     }
   }
 
-  function createPlayer() {
+  function createPlayer(autoplayOverride = opts.autoplay) {
     // Consume the cold start on entry — even when the url/video guard or the
     // MSE gate bails below, later update()s must flow through the diff +
     // debounce path instead of re-entering createPlayer (and re-emitting
     // NotSupportedError) on every single call.
     created = true
+    autoPaused = false
     destroyPlayer(true)
     const myGen = gen
 
@@ -317,7 +440,7 @@ export function createPlayerEngine(
 
     player.load()
 
-    if (opts.autoplay) {
+    if (autoplayOverride) {
       playOnce(() => {
         // 浏览器自动播放策略拦截了带声音的播放，降级为静音重试
         // （与 video.js 的 manualAutoplay_("any") 行为保持一致）
@@ -343,6 +466,7 @@ export function createPlayerEngine(
         }
       })
     }
+    syncAutoPause()
   }
 
   function update(next: PlayerEngineOptions) {
@@ -353,15 +477,25 @@ export function createPlayerEngine(
     if (!opts.url) {
       // Vue url-watcher parity: clearing the url tears down (nosignal only
       // when a player actually existed — destroyPlayer handles that).
+      clearAutoPauseTimer()
+      autoPaused = false
       destroyPlayer()
+      configureAutoPause()
       return
     }
+    configureAutoPause()
     if (!created) {
       // Cold start: engine constructed without url (or url arrived late).
       createPlayer()
       return
     }
+    if (opts.muted !== prev.muted) {
+      video.muted = opts.muted
+    }
     if (!sourceEqual(prev, opts)) {
+      // Suspended and still hidden: do not open a connection just to tear it
+      // down again — resume recreates from the current opts.
+      if (autoPaused && isHidden()) return
       // 重建: debounce collapsing rapid prop mutations (e.g. config slider)
       // into a single rebuild. `rebuild: false` rebuilds immediately.
       clearTimeout(recreateTimer)
@@ -374,18 +508,25 @@ export function createPlayerEngine(
         }, opts.rebuild?.debounceMs ?? 300)
       }
     }
-    if (opts.muted !== prev.muted) {
-      video.muted = opts.muted
-    }
+  }
+
+  function destroy(silent = false) {
+    destroyed = true
+    clearAutoPauseTimer()
+    detachAutoPause()
+    autoPauseDelayMs = null
+    autoPaused = false
+    destroyPlayer(silent)
   }
 
   // Mount parity: constructing with a url creates immediately (the adapters
   // used to call createPlayer() right in onMounted / first effect).
+  configureAutoPause()
   if (opts.url && video) createPlayer()
 
   return {
     update,
-    destroy: (silent = false) => destroyPlayer(silent),
+    destroy,
     play: () => playOnce(() => handlers?.onStatus?.('stopped')),
     pause: () => {
       if (!player) return

@@ -6,6 +6,18 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type Mpegts from 'mpegts.js';
 
 import type { MediaDataSource, MediaInfo, MpegtsConfig, PlayerStatus, ReconnectConfig, StatisticsInfo } from '../types';
+import {
+  connectingInner,
+  connectingTextStyle,
+  containerStyle,
+  ensureKeyframe,
+  errorInner,
+  errorTextStyle,
+  maskOverlay,
+  noSignalOverlay,
+  noSignalTextStyle,
+  spinnerStyle,
+} from '../styles';
 
 // Client-only: mpegts.js touches `window` at module load. SSR consumers must
 // wrap this component (Nuxt <ClientOnly> / next/dynamic { ssr: false }).
@@ -14,7 +26,7 @@ import type { MediaDataSource, MediaInfo, MpegtsConfig, PlayerStatus, ReconnectC
 // lifecycle (config merge, MSE gate, gen guard, 重建 debounce, Live 重连,
 // event mapping, autoplay fallback, destroy sequence). This component is just
 // the Vue adapter: props → engine.update(), engine handlers → emits.
-import { createPlayerEngine, type PlayerEngine } from '../../../core/src/index';
+import { createPlayerEngine, type PlayerEngine, type PlayerEngineOptions } from '../../../core/src/index';
 
 interface Props {
   url: string;
@@ -33,6 +45,7 @@ interface Props {
   config?: Partial<MpegtsConfig>;
   autoReconnect?: boolean;
   reconnect?: ReconnectConfig;
+  autoPauseOnHidden?: PlayerEngineOptions['autoPauseOnHidden'];
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -82,6 +95,7 @@ function collectOptions() {
     config: props.config,
     autoReconnect: props.autoReconnect,
     reconnect: props.reconnect,
+    autoPauseOnHidden: props.autoPauseOnHidden,
     handlers: {
       onStatus: (s: PlayerStatus) => {
         status.value = s;
@@ -109,47 +123,6 @@ const videoStyle = computed<CSSProperties>(() => ({
   height: '100%',
   objectFit: props.objectFit ?? 'fill',
 }));
-
-// ponytail: rolldown removed CSS bundling, so styles are inlined for zero-CSS-deps
-// parity with the React sibling. The one keyframe is injected at runtime.
-const containerStyle: CSSProperties = {
-  position: 'relative',
-  width: '100%',
-  height: '100%',
-  backgroundColor: '#000',
-  overflow: 'hidden',
-};
-const overlayBase: CSSProperties = {
-  position: 'absolute',
-  inset: 0,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-};
-const noSignalOverlay: CSSProperties = { ...overlayBase, flexDirection: 'column', backgroundColor: 'rgb(17 24 39 / 0.9)' };
-const maskOverlay: CSSProperties = { ...overlayBase, backgroundColor: 'rgb(0 0 0 / 0.6)' };
-const connectingInner: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' };
-const errorInner: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' };
-const spinnerStyle: CSSProperties = {
-  width: '2rem',
-  height: '2rem',
-  borderRadius: '9999px',
-  border: '2px solid #3b82f6',
-  borderTopColor: 'transparent',
-  animation: 'mpegts-spin 1s linear infinite',
-};
-const noSignalTextStyle: CSSProperties = { fontSize: '0.875rem', fontWeight: 500, color: '#9ca3af', letterSpacing: '0.05em', textTransform: 'uppercase' };
-const connectingTextStyle: CSSProperties = { fontSize: '0.875rem', color: '#d1d5db' };
-const errorTextStyle: CSSProperties = { fontSize: '0.875rem', color: '#f87171' };
-
-let keyframeInjected = false;
-function ensureKeyframe() {
-  if (keyframeInjected || typeof document === 'undefined') return;
-  keyframeInjected = true;
-  const el = document.createElement('style');
-  el.textContent = '@keyframes mpegts-spin { to { transform: rotate(360deg) } }';
-  document.head.appendChild(el);
-}
 
 function play() {
   engine?.play();

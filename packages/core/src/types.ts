@@ -81,6 +81,14 @@ export interface PlayerEngineOptions {
   reconnect?: ReconnectConfig
   /** 重建策略: default `{ debounceMs: 300 }`; `false` rebuilds immediately. */
   rebuild?: { debounceMs?: number } | false
+  /**
+   * Opt-in auto-pause: while the tab is hidden or the <video> is offscreen,
+   * tear down the underlying player after `delayMs` (default 2000) and
+   * recreate it when visible again. Default off. Emits `stopped` while
+   * suspended; a player the user had paused comes back paused.
+   * shortcut: VOD restarts from 0 on resume, upgrade when VOD walls need position restore.
+   */
+  autoPauseOnHidden?: boolean | { delayMs?: number }
 }
 
 export interface PlayerEngine {
